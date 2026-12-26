@@ -1,0 +1,163 @@
+name: Mobile EAS
+
+# Manual only. Never run EAS Build, Update, or Submit from a push or pull request.
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: EAS action to run
+        required: true
+        type: choice
+        options:
+          - update
+          - build
+          - submit
+      platform:
+        description: Target platform
+        required: true
+        type: choice
+        options:
+          - ios
+          - android
+          - all
+      target:
+        description: Update channel or build profile
+        required: true
+        type: choice
+        options:
+          - preview
+          - production
+      message:
+        description: Optional EAS Update message
+        required: false
+        type: string
+        default: Manual EAS Update
+
+concurrency:
+  group: mobile-eas-${{ inputs.action }}-${{ inputs.platform }}-${{ inputs.target }}
+  cancel-in-progress: false
+
+jobs:
+  eas:
+    name: ${{ inputs.action }} ${{ inputs.platform }} (${{ inputs.target }})
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Require EXPO_TOKEN
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+        run: |
+          if [ -z "${EXPO_TOKEN:-}" ]; then
+            echo "Missing GitHub secret EXPO_TOKEN. Create an Expo access token and add it under Settings > Secrets and variables > Actions."
+            exit 1
+          fi
+
+      - name: Validate inputs
+        env:
+          ACTION: ${{ inputs.action }}
+          PLATFORM: ${{ inputs.platform }}
+          TARGET: ${{ inputs.target }}
+        run: |
+          set -euo pipefail
+          case "$ACTION" in
+            update|build|submit) ;;
+            *) echo "Unsupported action: $ACTION"; exit 1 ;;
+          esac
+          case "$PLATFORM" in
+            ios|android|all) ;;
+            *) echo "Unsupported platform: $PLATFORM"; exit 1 ;;
+          esac
+          case "$TARGET" in
+            preview|production) ;;
+            *) echo "Unsupported target: $TARGET"; exit 1 ;;
+          esac
+          if [ "$ACTION" = "submit" ] && [ "$PLATFORM" = "all" ]; then
+            echo "Submit requires platform ios or android."
+            exit 1
+          fi
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+
+      - name: Setup EAS
+        uses: expo/expo-github-action@v8
+        with:
+          eas-version: latest
+          packager: npm
+          token: ${{ secrets.EXPO_TOKEN }}
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Publish EAS Update
+        if: ${{ inputs.action == 'update' }}
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+          EXPO_PUBLIC_API_BASE_URL: ${{ secrets.EXPO_PUBLIC_API_BASE_URL }}
+          EXPO_PUBLIC_SUPABASE_URL: ${{ secrets.EXPO_PUBLIC_SUPABASE_URL }}
+          EXPO_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.EXPO_PUBLIC_SUPABASE_ANON_KEY }}
+          TARGET: ${{ inputs.target }}
+          MESSAGE: ${{ inputs.message }}
+        run: |
+          set -euo pipefail
+          UPDATE_ARGS=(--channel "$TARGET" --environment "$TARGET" --message "$MESSAGE" --non-interactive)
+          if [ "${{ inputs.platform }}" != "all" ]; then
+            UPDATE_ARGS+=(--platform "${{ inputs.platform }}")
+          fi
+          eas update "${UPDATE_ARGS[@]}"
+
+      - name: Start EAS Build
+        if: ${{ inputs.action == 'build' }}
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+          PLATFORM: ${{ inputs.platform }}
+          TARGET: ${{ inputs.target }}
+        run: |
+          set -euo pipefail
+          eas build --platform "$PLATFORM" --profile "$TARGET" --non-interactive --no-wait
+
+      - name: Write Google Play service account (optional)
+        if: ${{ inputs.action == 'submit' && inputs.platform == 'android' }}
+        env:
+          GOOGLE_PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON }}
+          PLAY_SERVICE_ACCOUNT_KEY_PATH: ${{ runner.temp }}/google-play-service-account.json
+        run: |
+          set -euo pipefail
+          if [ -n "${GOOGLE_PLAY_SERVICE_ACCOUNT_JSON:-}" ]; then
+            KEY_PATH="${PLAY_SERVICE_ACCOUNT_KEY_PATH}"
+            printf '%s' "$GOOGLE_PLAY_SERVICE_ACCOUNT_JSON" > "$KEY_PATH"
+            chmod 600 "$KEY_PATH"
+            echo "PLAY_SERVICE_ACCOUNT_KEY_PATH=$KEY_PATH" >> "$GITHUB_ENV"
+            node -e '
+              const fs = require("fs");
+              const eas = JSON.parse(fs.readFileSync("eas.json", "utf8"));
+              eas.submit = eas.submit || {};
+              eas.submit.production = eas.submit.production || {};
+              eas.submit.production.android = eas.submit.production.android || {};
+              eas.submit.production.android.serviceAccountKeyPath = process.env.PLAY_SERVICE_ACCOUNT_KEY_PATH;
+              fs.writeFileSync("eas.json", JSON.stringify(eas, null, 2) + "\n");
+            '
+            echo "Wrote Google Play service account JSON to a temporary CI path."
+          else
+            echo "GOOGLE_PLAY_SERVICE_ACCOUNT_JSON is not set. EAS will use the Play service account key assigned on the Expo project, if one exists."
+          fi
+
+      - name: Submit latest build
+        if: ${{ inputs.action == 'submit' }}
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+          PLATFORM: ${{ inputs.platform }}
+        run: |
+          set -euo pipefail
+          eas submit --platform "$PLATFORM" --profile production --latest --non-interactive

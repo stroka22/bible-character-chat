@@ -11,7 +11,9 @@
     "build:ios:preview": "npx eas build -p ios --profile preview",
     "build:android:preview": "npx eas build -p android --profile preview",
     "submit:ios": "npx eas submit -p ios --latest",
-    "submit:android": "npx eas submit -p android --latest"
+    "submit:android": "npx eas submit -p android --latest",
+    "update:preview": "npx eas update --channel preview --environment preview",
+    "update:production": "npx eas update --channel production --environment production"
   },
   "dependencies": {
     "@expo-google-fonts/cinzel": "^0.4.2",
@@ -29,6 +31,7 @@
     "expo-linking": "^8.0.10",
     "expo-secure-store": "^15.0.7",
     "expo-status-bar": "~3.0.8",
+    "expo-updates": "~29.0.20",
     "react": "19.1.0",
     "react-native": "0.81.5",
     "react-native-gesture-handler": "~2.28.0",

@@ -2,12 +2,18 @@
   "expo": {
     "name": "Faith Talk AI",
     "slug": "faithtalkai",
-    "version": "1.0.9",
+    "version": "1.0.10",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "scheme": "faithtalkai",
     "userInterfaceStyle": "light",
     "newArchEnabled": false,
+    "runtimeVersion": {
+      "policy": "appVersion"
+    },
+    "updates": {
+      "url": "https://u.expo.dev/6222913f-4fea-408e-b617-d83d820a66f1"
+    },
     "splash": {
       "image": "./assets/wordmark.png",
       "resizeMode": "contain",
@@ -17,7 +23,7 @@
       "supportsTablet": false,
       "bundleIdentifier": "com.faithtalkai.app",
       "icon": "./assets/icon-ios.png",
-      "buildNumber": "88",
+      "buildNumber": "89",
       "infoPlist": {
         "ITSAppUsesNonExemptEncryption": false
       },
@@ -27,7 +33,7 @@
     },
     "android": {
       "package": "com.faithtalkai.app",
-      "versionCode": 88,
+      "versionCode": 89,
       "icon": "./assets/icon.png",
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
