@@ -6,7 +6,7 @@ import { supabase } from './supabase';
 // TODO: Replace with react-native-iap or expo-iap when needed
 // For now, IAP functionality is disabled
 const InAppPurchases: any = null;
-const IAP_DISABLED = true;
+export const IAP_DISABLED = true;
 
 // Product IDs (must match App Store Connect)
 export const PRODUCT_MONTHLY = 'FTAIMONTHLY';

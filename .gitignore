@@ -54,3 +54,9 @@ lerna-debug.log*
 
 # Local Netlify folder
 .netlify
+
+# Google Play / store credentials (never commit)
+google-play-service-account.json
+*-service-account*.json
+play-account*.json
+mobile/google-play-service-account.json

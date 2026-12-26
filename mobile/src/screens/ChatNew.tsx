@@ -346,9 +346,9 @@ export default function ChatNew() {
           const slug = await getOwnerSlug(user.id);
           const s = await getTierSettings(slug);
           if (!isCharacterFree(s, { id: c.id, name: c.name })) {
-            Alert.alert('Upgrade required', `${c.name} is a premium character. Upgrade to continue.`, [
+            Alert.alert('Premium required', `${c.name} is a premium character. Sign in with a Premium account to continue.`, [
               { text: 'Cancel', style: 'cancel' },
-              { text: 'Upgrade', onPress: () => (nav as any).navigate('Paywall') }
+              { text: 'Premium access', onPress: () => (nav as any).navigate('Paywall') }
             ]);
             return;
           }

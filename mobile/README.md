@@ -49,6 +49,19 @@ npm run submit:ios
 npm run submit:android
 ```
 
+Android production builds are App Bundles (`.aab`). Keep the Google Play service account JSON out of git. Upload it to EAS credentials, or supply `GOOGLE_PLAY_SERVICE_ACCOUNT_JSON` to the manual GitHub Actions workflow.
+
+## Over-the-air updates
+
+This app uses `expo-updates` and EAS Update (`https://u.expo.dev/6222913f-4fea-408e-b617-d83d820a66f1`). After a native build that includes `expo-updates`, publish JS/UI fixes with:
+
+```bash
+npx eas update --channel preview --environment preview --message "Describe the change"
+npx eas update --channel production --environment production --message "Describe the change"
+```
+
+`runtimeVersion` follows `expo.version` (`appVersion` policy). Native module or config changes still need a new store build.
+
 ## Run locally
 
 ```bash

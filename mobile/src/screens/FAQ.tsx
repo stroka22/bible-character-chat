@@ -23,11 +23,11 @@ const defaultFaqs: FAQ[] = [
   { id: 'default-7', category: 'Features', question: 'What are Reading Plans?', answer: 'Reading Plans help you establish a daily Bible reading habit. Choose from various plans covering topics like foundational readings, book studies, topical studies, and more. Track your progress and pick up where you left off.' },
   { id: 'default-8', category: 'Features', question: 'What is My Walk?', answer: 'My Walk is your personal dashboard (Premium feature) where you can view all your saved conversations, continue past chats, track your Bible study and reading plan progress, and see your spiritual journey at a glance.' },
   
-  // Account & Pricing
-  { id: 'default-9', category: 'Account & Pricing', question: 'What\'s included in the free plan?', answer: 'Free accounts get unlimited conversations with all characters. However, you won\'t be able to access your conversation history later or use premium features like My Walk, Roundtables, and Invite Friends.' },
-  { id: 'default-10', category: 'Account & Pricing', question: 'What does Premium include?', answer: 'Premium ($5.99/month or $59.99/year) unlocks My Walk dashboard to access all your saved conversations, Roundtable discussions with multiple characters, the ability to invite friends to conversations, and priority support.' },
-  { id: 'default-11', category: 'Account & Pricing', question: 'How do I upgrade to Premium?', answer: 'Tap the "Upgrade" button in the app or visit our Pricing page. You can subscribe monthly or yearly through the App Store (iOS) or directly through our website.' },
-  { id: 'default-12', category: 'Account & Pricing', question: 'Can I cancel my subscription?', answer: 'Yes, you can cancel anytime. For iOS subscriptions, manage them in your Apple ID settings. For web subscriptions, visit your account settings. You\'ll retain Premium access until the end of your billing period.' },
+  // Account & Premium
+  { id: 'default-9', category: 'Account & Premium', question: 'What\'s included in the free plan?', answer: 'Free accounts get unlimited conversations with all characters. However, you won\'t be able to access your conversation history later or use premium features like My Walk, Roundtables, and Invite Friends.' },
+  { id: 'default-10', category: 'Account & Premium', question: 'What does Premium include?', answer: 'Premium unlocks the My Walk dashboard to access all your saved conversations, Roundtable discussions with multiple characters, the ability to invite friends to conversations, and priority support.' },
+  { id: 'default-11', category: 'Account & Premium', question: 'How do I use Premium in the app?', answer: 'Sign in with an account that already has an active Premium membership. Premium features unlock automatically for that account. You can refresh account status from the Premium screen.' },
+  { id: 'default-12', category: 'Account & Premium', question: 'How do I check whether my account has Premium?', answer: 'Open Profile or the Premium screen and refresh account status. If the membership is active, Premium features will be available in the app.' },
   
   // Technical
   { id: 'default-13', category: 'Technical', question: 'Is my data private?', answer: 'Yes. Your conversations are private and stored securely. We do not share your personal conversations with third parties. See our Privacy Policy for full details.' },
@@ -35,7 +35,7 @@ const defaultFaqs: FAQ[] = [
   { id: 'default-15', category: 'Technical', question: 'What if I encounter a problem?', answer: 'Contact us at support@FaithTalkAI.com and we\'ll help you resolve any issues. You can also use the Contact form on our website.' },
 ];
 
-const categories = ['General', 'Features', 'Account & Pricing', 'Technical'];
+const categories = ['General', 'Features', 'Account & Premium', 'Technical'];
 
 export default function FAQ() {
   const navigation = useNavigation<any>();
