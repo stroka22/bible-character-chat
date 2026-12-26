@@ -438,6 +438,11 @@ const ChatPageScroll = () => {
     hydrateFromConversation,
     setLessonContext,
     postAssistantMessage,
+    startBibleStudyIntro,
+    retryLastMessage,
+    error: chatError,
+    failedSend,
+    systemContext,
   } = useChat();
   
   // Conversation context for sharing and fetching
@@ -490,6 +495,7 @@ const ChatPageScroll = () => {
   
   // Bible Study context tracking
   const [bibleStudyContext, setBibleStudyContext] = useState(null); // { studyId, lessonIndex, studyTitle, lessonTitle, progressId }
+  const [pendingStudyIntro, setPendingStudyIntro] = useState(false);
   const [isLessonComplete, setIsLessonComplete] = useState(false);
   const [isSavingStudyProgress, setIsSavingStudyProgress] = useState(false);
   
@@ -513,6 +519,7 @@ const ChatPageScroll = () => {
       verseIntroGeneratedRef.current = null;
       // Reset Bible study context
       setBibleStudyContext(null);
+      setPendingStudyIntro(false);
       setIsLessonComplete(false);
       prevConversationIdRef.current = conversationId;
     }
@@ -521,7 +528,7 @@ const ChatPageScroll = () => {
 
   
   // Helper to load Bible Study context and auto-generate intro
-  const loadBibleStudyContext = async (studyId, lessonIdx, progressId, setContext, triggerIntro) => {
+  const loadBibleStudyContext = async (studyId, lessonIdx, progressId, setContext, shouldStartIntro) => {
     const contextKey = `${studyId}-${lessonIdx}`;
     if (studyContextLoadedRef.current === contextKey) return;
     studyContextLoadedRef.current = contextKey;
@@ -587,17 +594,12 @@ const ChatPageScroll = () => {
         const context = parts.filter(Boolean).join('\n\n');
         setContext(context);
         console.log('[ChatPageScroll] Set Bible Study lesson context');
-        
-        // Auto-trigger intro message after delay to ensure character and context are set
-        if (triggerIntro) {
-          setTimeout(() => {
-            console.log('[ChatPageScroll] Auto-triggering Bible Study intro');
-            // Use a hidden system-like prompt that won't show in chat
-            triggerIntro('Please begin this Bible study session with a prayer and introduction.');
-          }, 1000);
-        }
+        setPendingStudyIntro(!!shouldStartIntro);
+      } else {
+        studyContextLoadedRef.current = null;
       }
     } catch (err) {
+      studyContextLoadedRef.current = null;
       console.error('Failed to load Bible Study context:', err);
     }
   };
@@ -666,13 +668,13 @@ const ChatPageScroll = () => {
                 }
               }
               if (lessonIdx === null) lessonIdx = 0;
-              const hasMessages = (conv.messages || []).length > 0;
+              const assistantMessages = (conv.messages || []).filter((m) => m.role === 'assistant' && m.content);
               loadBibleStudyContext(
                 conv.study_id,
                 lessonIdx,
                 conv.progress_id || null,
                 setLessonContext,
-                hasMessages ? null : sendMessage
+                assistantMessages.length === 0
               );
             }
           }
@@ -706,7 +708,7 @@ const ChatPageScroll = () => {
             
             // If this is a Bible Study context, set up the lesson context and auto-generate intro
             if (isBibleStudy && setLessonContext) {
-              loadBibleStudyContext(studyParam, lessonParam, progressParam, setLessonContext, sendMessage);
+              loadBibleStudyContext(studyParam, lessonParam, progressParam, setLessonContext, true);
             }
             // If verse context is provided (from verse selection), generate AI intro
             else if (hasVerseContext && contextParam) {
@@ -764,7 +766,18 @@ const ChatPageScroll = () => {
     loadFromUrl();
     
     return () => { cancelled = true; };
-  }, [conversationId, location.search, characters, tierSettings, isPremium, setLessonContext, selectCharacter, fetchConversationWithMessages, hydrateFromConversation, sendMessage, user?.id]);
+  }, [conversationId, location.search, characters, tierSettings, isPremium, setLessonContext, selectCharacter, fetchConversationWithMessages, hydrateFromConversation, user?.id]);
+
+  // Start the study greeting only after character + lesson context are both ready.
+  useEffect(() => {
+    if (!pendingStudyIntro || !character || !systemContext || !startBibleStudyIntro) return;
+    let cancelled = false;
+    (async () => {
+      await startBibleStudyIntro({ systemContext });
+      if (!cancelled) setPendingStudyIntro(false);
+    })();
+    return () => { cancelled = true; };
+  }, [pendingStudyIntro, character, systemContext, startBibleStudyIntro]);
 
   // Update URL when chat is saved (so refresh will reload conversation)
   useEffect(() => {
@@ -2470,6 +2483,21 @@ const ChatPageScroll = () => {
         
         <div ref={messagesEndRef} />
       </div>
+
+      {(chatError || failedSend) && (
+        <div className="mx-1 mb-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900 flex items-center justify-between gap-3">
+          <span>{chatError || 'Something went wrong.'}</span>
+          {failedSend && (
+            <button
+              type="button"
+              onClick={() => retryLastMessage()}
+              className="shrink-0 rounded-lg bg-amber-600 px-3 py-1.5 text-white font-medium hover:bg-amber-700"
+            >
+              Tap to retry
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Input Area - minimal styling */}
       <div className="py-2 sm:py-3 pb-safe">

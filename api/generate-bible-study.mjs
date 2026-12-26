@@ -1,3 +1,5 @@
+import { createChatCompletion } from './_utils/openai.mjs';
+
 /**
  * API endpoint to generate a Bible Study using AI
  * POST /api/generate-bible-study
@@ -97,14 +99,9 @@ Each lesson should build on previous lessons and lead to practical application.
 Include 3-5 scripture references per lesson.
 Include 3-5 prompts per lesson.`;
 
-    const response = await fetch('https://api.openai.com/v1/chat/completions', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${process.env.OPENAI_API_KEY}`
-      },
-      body: JSON.stringify({
-        model: 'gpt-4o',
+    let content;
+    try {
+      content = await createChatCompletion({
         messages: [
           { role: 'system', content: systemPrompt },
           { role: 'user', content: userPrompt }
@@ -112,17 +109,11 @@ Include 3-5 prompts per lesson.`;
         temperature: 0.7,
         max_tokens: 4000,
         response_format: { type: 'json_object' }
-      })
-    });
-
-    if (!response.ok) {
-      const errorData = await response.json().catch(() => ({}));
-      console.error('OpenAI API error:', errorData);
-      return res.status(500).json({ error: 'Failed to generate study', details: errorData });
+      });
+    } catch (openaiErr) {
+      console.error('OpenAI API error:', openaiErr);
+      return res.status(500).json({ error: 'Failed to generate study', details: openaiErr?.message || String(openaiErr) });
     }
-
-    const data = await response.json();
-    const content = data.choices?.[0]?.message?.content;
 
     if (!content) {
       return res.status(500).json({ error: 'No content returned from AI' });

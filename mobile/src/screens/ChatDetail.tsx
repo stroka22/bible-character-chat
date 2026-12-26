@@ -7,7 +7,8 @@ import { chat, type ChatMessage } from '../lib/chat';
 import { guardMessageSend, incrementDailyMessageCount, requirePremiumOrPrompt, isPremiumUser } from '../lib/tier';
 import { useAuth } from '../contexts/AuthContext';
 import { Linking } from 'react-native';
-import { generateCharacterResponse } from '../lib/api';
+import { generateCharacterResponse, isErrorLikeAssistantContent } from '../lib/api';
+import { generateStudyOpening, ensureStudyPrayerInstruction, chatHasAssistantOpening } from '../lib/studyIntro';
 import { theme } from '../theme';
 import { saveStudyProgress, getStudyProgress } from '../lib/studyProgress';
 import { inviteFriendToChat } from '../lib/invites';
@@ -25,7 +26,9 @@ export default function ChatDetail() {
   const [messages, setMessages] = React.useState<ChatMessage[]>([]);
   const [input, setInput] = React.useState('');
   const [sending, setSending] = React.useState(false);
+  const [failedSend, setFailedSend] = React.useState<{ type: 'message' | 'intro'; content?: string } | null>(null);
   const [character, setCharacter] = React.useState<any>(route.params?.character || null);
+  const introRecoveryRef = React.useRef<string | null>(null);
   
   // Reset state when chatId changes (navigating to a different conversation)
   const prevChatIdRef = React.useRef<string | undefined>(chatId);
@@ -105,48 +108,46 @@ export default function ChatDetail() {
           // Generate intro message for Bible Study - same logic as logged-in users
           try {
             const hasStudyPrompt = studyContext.characterInstructions && studyContext.characterInstructions.trim().length > 0;
-            
-            // Build lesson context prompt (same as logged-in flow)
-            const lessonPrompt = [
+            const lessonPrompt = ensureStudyPrayerInstruction([
               hasStudyPrompt ? `=== MANDATORY STUDY PROMPT (FOLLOW EXACTLY) ===\n${studyContext.characterInstructions}\n=== END MANDATORY STUDY PROMPT ===` : '',
               `You are guiding a Bible study lesson.`,
               `Study: ${studyContext.studyTitle}`,
               `Lesson: ${studyContext.lessonTitle}`,
-            ].filter(Boolean).join('\n\n');
-            
-            // Same intro request as logged-in users
-            const introRequest = hasStudyPrompt
-              ? `Begin this Bible study session now. CRITICAL: You MUST start with a prayer about this lesson's topic. After the prayer, follow any other instructions in the Study Prompt section above. The prayer should be sincere, relevant to the lesson topic, and about 2-3 sentences. Then greet the student and introduce the lesson.`
-              : `Begin this Bible study session now. Start with a brief prayer about the lesson topic (2-3 sentences), then greet the student warmly and introduce what you'll be studying together.`;
-            
-            const response = await generateCharacterResponse(
-              character.name,
-              character.persona_prompt || '',
-              [
-                { role: 'system', content: lessonPrompt },
-                { role: 'user', content: introRequest }
-              ]
-            );
-            if (response) {
-              setMessages([{
-                id: 'opening',
-                chat_id: 'ephemeral',
-                content: response,
-                role: 'assistant',
-                created_at: new Date().toISOString(),
-              }]);
-            }
-          } catch (e) {
-            console.warn('[ChatDetail] Failed to generate study intro:', e);
-            // Fallback to character opening line or generic message
-            const fallback = character.opening_line || `Welcome to ${studyContext.lessonTitle}. I'm ${character.name}, and I'll be your guide for this lesson.`;
+            ].filter(Boolean).join('\n\n'));
+
+            const opening = await generateStudyOpening({
+              characterName: character.name,
+              persona: character.persona_prompt || '',
+              lessonPrompt,
+              lessonTitle: studyContext.lessonTitle,
+              hasStudyPrompt,
+            });
             setMessages([{
               id: 'opening',
               chat_id: 'ephemeral',
-              content: fallback,
+              content: opening.text,
               role: 'assistant',
               created_at: new Date().toISOString(),
             }]);
+            if (opening.usedFallback) {
+              setFailedSend({ type: 'intro' });
+            }
+          } catch (e) {
+            console.warn('[ChatDetail] Failed to generate study intro:', e);
+            const opening = await generateStudyOpening({
+              characterName: character.name,
+              persona: character.persona_prompt || '',
+              lessonPrompt: `You are guiding a Bible study lesson.\nStudy: ${studyContext.studyTitle}\nLesson: ${studyContext.lessonTitle}`,
+              lessonTitle: studyContext.lessonTitle,
+            });
+            setMessages([{
+              id: 'opening',
+              chat_id: 'ephemeral',
+              content: opening.text,
+              role: 'assistant',
+              created_at: new Date().toISOString(),
+            }]);
+            setFailedSend({ type: 'intro' });
           }
         } else if (planContext && character) {
           // Reading Plan context for ephemeral chat
@@ -318,8 +319,9 @@ export default function ChatDetail() {
       }
       
       if (!chatId) return;
+      let meta: Awaited<ReturnType<typeof chat.getChat>> = null;
       try {
-        const meta = await chat.getChat(chatId);
+        meta = await chat.getChat(chatId);
         setIsFav(!!meta?.is_favorite);
         setTitle(meta?.title || 'Chat');
         
@@ -403,7 +405,55 @@ export default function ChatDetail() {
         }
       } catch {}
       const rows = await chat.getChatMessages(chatId);
-      setMessages(rows);
+      setMessages(rows.filter((m) => !(m.role === 'assistant' && isErrorLikeAssistantContent(m.content))));
+
+      // Recover study chats that were saved without an assistant greeting/prayer
+      const metaStudyId = meta?.study_id;
+      if (metaStudyId && !chatHasAssistantOpening(rows) && introRecoveryRef.current !== chatId) {
+        introRecoveryRef.current = chatId;
+        try {
+          let charForIntro = character || route.params?.character || null;
+          if (!charForIntro && meta?.character_id) {
+            const { data: c } = await supabase
+              .from('characters')
+              .select('id,name,avatar_url,persona_prompt,opening_line')
+              .eq('id', meta.character_id)
+              .maybeSingle();
+            if (c) {
+              charForIntro = c;
+              setCharacter(c);
+            }
+          }
+          const systemMsg = rows.find((m) => m.role === 'system');
+          let lessonPrompt = systemMsg?.content || '';
+          if (!lessonPrompt) {
+            const { data: study } = await supabase
+              .from('bible_studies')
+              .select('title,character_instructions')
+              .eq('id', metaStudyId)
+              .maybeSingle();
+            lessonPrompt = [
+              study?.character_instructions ? `=== MANDATORY STUDY PROMPT (FOLLOW EXACTLY) ===\n${study.character_instructions}\n=== END MANDATORY STUDY PROMPT ===` : '',
+              `You are guiding a Bible study lesson.`,
+              study?.title ? `Study: ${study.title}` : '',
+            ].filter(Boolean).join('\n\n');
+          }
+          lessonPrompt = ensureStudyPrayerInstruction(lessonPrompt);
+          const opening = await generateStudyOpening({
+            characterName: charForIntro?.name || 'Guide',
+            persona: charForIntro?.persona_prompt || '',
+            lessonPrompt,
+            lessonTitle: meta?.title || null,
+            hasStudyPrompt: lessonPrompt.includes('MANDATORY STUDY PROMPT'),
+          });
+          const saved = await chat.addMessage(chatId, opening.text, 'assistant');
+          setMessages((prev) => [...prev.filter((m) => !(m.role === 'assistant' && isErrorLikeAssistantContent(m.content))), saved]);
+          if (opening.usedFallback) setFailedSend({ type: 'intro' });
+        } catch (recoverErr) {
+          console.warn('[ChatDetail] Failed to recover study opening:', recoverErr);
+          setFailedSend({ type: 'intro' });
+        }
+      }
     })();
   }, [chatId, user?.id]);
 
@@ -514,46 +564,141 @@ export default function ChatDetail() {
       const name = character?.name || 'Guide';
       
       // Include system messages (study context) at the start, then recent conversation
-      const systemMsgs = messages.filter(m => m.role === 'system').map(m => ({ role: m.role as any, content: m.content }));
-      const nonSystemMsgs = [...messages, userMsg].filter(m => m.role !== 'system').slice(-12).map(m => ({ role: m.role as any, content: m.content }));
+      const systemMsgs: Array<{ role: 'system' | 'user' | 'assistant'; content: string }> = messages
+        .filter(m => m.role === 'system')
+        .map(m => ({ role: 'system' as const, content: ensureStudyPrayerInstruction(m.content) }));
+      if (systemMsgs.length === 0 && studyContext) {
+        systemMsgs.push({
+          role: 'system',
+          content: ensureStudyPrayerInstruction([
+            studyContext.characterInstructions ? `=== MANDATORY STUDY PROMPT (FOLLOW EXACTLY) ===\n${studyContext.characterInstructions}\n=== END MANDATORY STUDY PROMPT ===` : '',
+            `You are guiding a Bible study lesson.`,
+            `Study: ${studyContext.studyTitle}`,
+            `Lesson: ${studyContext.lessonTitle}`,
+          ].filter(Boolean).join('\n\n')),
+        });
+      }
+      const nonSystemMsgs = [...messages, userMsg].filter(m => m.role !== 'system').slice(-12).map(m => ({ role: m.role as 'user' | 'assistant', content: m.content }));
       const history = [...systemMsgs, ...nonSystemMsgs];
       
       const reply = await generateCharacterResponse(name, persona, history);
+      if (!reply || isErrorLikeAssistantContent(reply)) {
+        throw new Error('Empty or invalid character response');
+      }
       
       // Create assistant message
       const aiMsg: ChatMessage = {
         id: `temp-${Date.now()}-ai`,
         chat_id: chatId || 'ephemeral',
-        content: reply || '...',
+        content: reply,
         role: 'assistant',
         created_at: new Date().toISOString(),
       };
       
       // For persistent chats, save to DB
       if (!isEphemeral && chatId) {
-        const savedMsg = await chat.addMessage(chatId, reply || '...', 'assistant');
+        const savedMsg = await chat.addMessage(chatId, reply, 'assistant');
         aiMsg.id = savedMsg.id;
       }
       setMessages((m) => [...m, aiMsg]);
+      setFailedSend(null);
     } catch (e) {
       if ((e as any)?.message === 'UPGRADE_REQUIRED') {
         // show prompt
         (navigation as any).navigate('Paywall');
       } else {
-        const errText = e instanceof Error ? e.message : 'Failed to send';
-        const aiMsg: ChatMessage = {
-          id: `temp-${Date.now()}-err`,
-          chat_id: chatId || 'ephemeral',
-          content: `(Error) ${errText}`,
-          role: 'assistant',
-          created_at: new Date().toISOString(),
-        };
-        if (!isEphemeral && chatId) {
-          const savedMsg = await chat.addMessage(chatId, `(Error) ${errText}`, 'assistant');
-          aiMsg.id = savedMsg.id;
-        }
-        setMessages((m) => [...m, aiMsg]);
+        setFailedSend({ type: 'message', content });
       }
+    } finally {
+      setSending(false);
+    }
+  }
+
+  async function retryFailedSend() {
+    if (!failedSend || sending) return;
+    if (failedSend.type === 'intro') {
+      setSending(true);
+      try {
+        const systemMsg = messages.find((m) => m.role === 'system');
+        const lessonPrompt = ensureStudyPrayerInstruction(
+          systemMsg?.content ||
+          (studyContext
+            ? `You are guiding a Bible study lesson.\nStudy: ${studyContext.studyTitle}\nLesson: ${studyContext.lessonTitle}`
+            : 'You are guiding a Bible study lesson.'),
+        );
+        const opening = await generateStudyOpening({
+          characterName: character?.name || 'Guide',
+          persona: character?.persona_prompt || '',
+          lessonPrompt,
+          lessonTitle: studyContext?.lessonTitle || title,
+          hasStudyPrompt: lessonPrompt.includes('MANDATORY STUDY PROMPT'),
+        });
+        if (!opening.usedFallback) {
+          if (!isEphemeral && chatId) {
+            const saved = await chat.addMessage(chatId, opening.text, 'assistant');
+            setMessages((prev) => [...prev.filter((m) => m.role !== 'assistant'), saved]);
+          } else {
+            setMessages((prev) => [
+              ...prev.filter((m) => m.role !== 'assistant'),
+              {
+                id: 'opening',
+                chat_id: chatId || 'ephemeral',
+                content: opening.text,
+                role: 'assistant',
+                created_at: new Date().toISOString(),
+              },
+            ]);
+          }
+          setFailedSend(null);
+        }
+      } catch (e) {
+        console.warn('[ChatDetail] Intro retry failed:', e);
+      } finally {
+        setSending(false);
+      }
+      return;
+    }
+
+    const content = failedSend.content;
+    if (!content) return;
+    // User message is already in the thread; regenerate only the assistant reply
+    setSending(true);
+    try {
+      const persona = character?.persona_prompt || '';
+      const name = character?.name || 'Guide';
+      const systemMsgs: Array<{ role: 'system' | 'user' | 'assistant'; content: string }> = messages
+        .filter(m => m.role === 'system')
+        .map(m => ({ role: 'system' as const, content: ensureStudyPrayerInstruction(m.content) }));
+      if (systemMsgs.length === 0 && studyContext) {
+        systemMsgs.push({
+          role: 'system',
+          content: ensureStudyPrayerInstruction([
+            studyContext.characterInstructions ? `=== MANDATORY STUDY PROMPT (FOLLOW EXACTLY) ===\n${studyContext.characterInstructions}\n=== END MANDATORY STUDY PROMPT ===` : '',
+            `You are guiding a Bible study lesson.`,
+            `Study: ${studyContext.studyTitle}`,
+            `Lesson: ${studyContext.lessonTitle}`,
+          ].filter(Boolean).join('\n\n')),
+        });
+      }
+      const nonSystemMsgs = messages.filter(m => m.role !== 'system' && !isErrorLikeAssistantContent(m.content)).slice(-12).map(m => ({ role: m.role as 'user' | 'assistant', content: m.content }));
+      const history = [...systemMsgs, ...nonSystemMsgs];
+      const reply = await generateCharacterResponse(name, persona, history);
+      if (!reply || isErrorLikeAssistantContent(reply)) throw new Error('Empty or invalid character response');
+      const aiMsg: ChatMessage = {
+        id: `temp-${Date.now()}-ai`,
+        chat_id: chatId || 'ephemeral',
+        content: reply,
+        role: 'assistant',
+        created_at: new Date().toISOString(),
+      };
+      if (!isEphemeral && chatId) {
+        const savedMsg = await chat.addMessage(chatId, reply, 'assistant');
+        aiMsg.id = savedMsg.id;
+      }
+      setMessages((m) => [...m, aiMsg]);
+      setFailedSend(null);
+    } catch {
+      setFailedSend({ type: 'message', content });
     } finally {
       setSending(false);
     }
@@ -1172,6 +1317,17 @@ Keep each section concise but informative. This is for someone about to have a c
           </View>
         )}
         
+        {failedSend && (
+          <TouchableOpacity
+            onPress={retryFailedSend}
+            style={{ marginHorizontal: 12, marginBottom: 6, paddingVertical: 10, paddingHorizontal: 12, borderRadius: 8, backgroundColor: '#fef3c7', borderWidth: 1, borderColor: theme.colors.border }}
+          >
+            <Text style={{ color: theme.colors.text, fontWeight: '600', textAlign: 'center' }}>
+              {failedSend.type === 'intro' ? 'Opening greeting failed. Tap to retry' : 'Message failed to send. Tap to retry'}
+            </Text>
+          </TouchableOpacity>
+        )}
+
         <View style={{ flexDirection: 'row', padding: 12, gap: 8, paddingBottom: 12 + Math.max(insets.bottom, 6), alignItems: 'flex-end' }}>
           <TextInput
             value={input}

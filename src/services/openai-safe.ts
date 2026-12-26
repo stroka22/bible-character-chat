@@ -1,5 +1,6 @@
 export { 
   generateCharacterResponse,
   formatMessagesForOpenAI,
-  streamCharacterResponse
+  streamCharacterResponse,
+  isErrorLikeAssistantContent
 } from './openai';

@@ -5,7 +5,7 @@ import { supabase } from '../lib/supabase';
 import { useAuth } from '../contexts/AuthContext';
 import { isPremiumUser } from '../lib/tier';
 import { chat } from '../lib/chat';
-import { generateCharacterResponse } from '../lib/api';
+import { generateStudyOpening, ensureStudyPrayerInstruction } from '../lib/studyIntro';
 import { getStudyProgress, getAllProgressForStudy, toggleLessonComplete, getProgressPercent, saveStudyProgress, StudyProgress } from '../lib/studyProgress';
 import { theme } from '../theme';
 
@@ -352,7 +352,7 @@ export default function StudyDetail({ route, navigation }: any) {
       
       // Add lesson context as system message
       // Put Study Prompt (character_instructions) FIRST so it's prioritized
-      const lessonPrompt = [
+      const lessonPrompt = ensureStudyPrayerInstruction([
         studyInstructions ? `=== MANDATORY STUDY PROMPT (FOLLOW EXACTLY) ===\n${studyInstructions}\n=== END MANDATORY STUDY PROMPT ===` : '',
         `You are guiding a Bible study lesson.`,
         `Study: ${title}`,
@@ -362,33 +362,35 @@ export default function StudyDetail({ route, navigation }: any) {
           : '',
         lesson.summary ? `Summary: ${lesson.summary}` : '',
         lessonPromptsText ? `Lesson Instructions:\n${lessonPromptsText}` : ''
-      ].filter(Boolean).join('\n\n');
+      ].filter(Boolean).join('\n\n'));
       
       console.log('[StudyDetail] Lesson prompt length:', lessonPrompt.length);
       console.log('[StudyDetail] Study instructions included:', studyInstructions.length > 0);
       
       await chat.addMessage(newChat.id, lessonPrompt, 'system');
       
-      // Generate intro for the lesson - use same prompt as web to enforce structure
+      // Generate intro for the lesson - retry, then persist a prayer+greeting fallback
       try {
         const displayName = char?.name || 'Guide';
         console.log('[StudyDetail] Generating intro with character:', displayName);
-        
-        // Build a stronger intro prompt that emphasizes following the Study Prompt structure
-        const hasStudyPrompt = studyInstructions && studyInstructions.trim().length > 0;
-        console.log('[StudyDetail] Has study prompt:', hasStudyPrompt, 'length:', studyInstructions?.length || 0);
-        const introRequest = hasStudyPrompt
-          ? `Begin this Bible study session now. CRITICAL: You MUST start with a prayer about this lesson's topic. After the prayer, follow any other instructions in the Study Prompt section above. The prayer should be sincere, relevant to the lesson topic, and about 2-3 sentences. Then greet the student and introduce the lesson.`
-          : `Begin this Bible study session now. Start with a brief prayer about the lesson topic (2-3 sentences), then greet the student warmly and introduce what you'll be studying together.`;
-        
-        const intro = await generateCharacterResponse(displayName, char?.persona_prompt || '', [
-          { role: 'system', content: lessonPrompt },
-          { role: 'user', content: introRequest }
-        ]);
-        console.log('[StudyDetail] Generated intro:', intro?.slice(0, 200));
-        if (intro) await chat.addMessage(newChat.id, intro, 'assistant');
+        const hasStudyPrompt = !!(studyInstructions && studyInstructions.trim().length > 0);
+        const opening = await generateStudyOpening({
+          characterName: displayName,
+          persona: char?.persona_prompt || '',
+          lessonPrompt,
+          lessonTitle: lesson.title,
+          hasStudyPrompt,
+        });
+        console.log('[StudyDetail] Generated intro:', opening.text?.slice(0, 200), 'fallback:', opening.usedFallback);
+        if (opening.text) await chat.addMessage(newChat.id, opening.text, 'assistant');
       } catch (introErr) {
         console.warn('[StudyDetail] Intro generation failed:', introErr);
+        const fallback = `Heavenly Father, we come before You as we begin this study. Open our hearts to Your Word. In Jesus' name, amen.\n\nGrace and peace to you. I'm ${char?.name || 'your guide'}, and I'm glad you're here. Let's begin this lesson together.`;
+        try {
+          await chat.addMessage(newChat.id, fallback, 'assistant');
+        } catch (persistErr) {
+          console.warn('[StudyDetail] Failed to persist fallback intro:', persistErr);
+        }
       }
       
       navigation.navigate('MainTabs', {

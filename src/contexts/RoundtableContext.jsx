@@ -386,9 +386,6 @@ Stay in character and draw from biblical knowledge.`.trim()
         } catch (err) {
           console.error(`Error generating response for ${speaker.name}:`, err);
           setMessages(prev => prev.map(m => m.id === messageId ? { ...m, content: `(${speaker.name} is unable to respond at this moment.)` } : m));
-          if (conversationId && typeof addMessage === 'function') {
-            await addMessage({ conversation_id: conversationId, role: 'assistant', content: `(${speaker.name} is unable to respond at this moment.)`, metadata: { speakerCharacterId: speaker.id } });
-          }
         }
         await new Promise(resolve => setTimeout(resolve, 500));
       }
