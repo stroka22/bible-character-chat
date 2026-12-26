@@ -359,7 +359,7 @@ export default function MyWalk() {
           
           {/* Premium Benefits */}
           <View style={{ backgroundColor: theme.colors.accent + '15', borderRadius: 12, padding: 16, marginBottom: 24, borderWidth: 1, borderColor: theme.colors.accent }}>
-            <Text style={{ fontSize: 16, fontWeight: '700', color: theme.colors.accent, marginBottom: 12 }}>👑 Premium ($5.99/mo)</Text>
+            <Text style={{ fontSize: 16, fontWeight: '700', color: theme.colors.accent, marginBottom: 12 }}>👑 Premium</Text>
             <View style={{ gap: 8 }}>
               <Text style={{ color: theme.colors.text, fontSize: 14 }}>✓ Everything in Free, plus:</Text>
               <Text style={{ color: theme.colors.text, fontSize: 14 }}>✓ Access saved conversations in My Walk</Text>
@@ -411,7 +411,7 @@ export default function MyWalk() {
               Your Faith Journey Awaits
             </Text>
             <Text style={{ color: theme.colors.text, textAlign: 'center', marginBottom: 16, lineHeight: 20 }}>
-              Upgrade to Premium to access your saved conversations, continue past chats, and track your spiritual growth.
+              Premium accounts can access saved conversations, continue past chats, and track spiritual growth.
             </Text>
             
             {/* Show counts of saved content */}
@@ -443,7 +443,7 @@ export default function MyWalk() {
               onPress={() => nav.navigate('Paywall')}
               style={{ backgroundColor: theme.colors.primary, paddingVertical: 14, borderRadius: 10, alignItems: 'center', marginBottom: 12 }}
             >
-              <Text style={{ color: theme.colors.primaryText, fontWeight: '700', fontSize: 16, textAlign: 'center' }}>Upgrade to Premium{'\n'}$5.99/month</Text>
+              <Text style={{ color: theme.colors.primaryText, fontWeight: '700', fontSize: 16, textAlign: 'center' }}>Premium access</Text>
             </TouchableOpacity>
             
             <TouchableOpacity 

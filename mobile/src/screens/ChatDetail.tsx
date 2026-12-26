@@ -477,7 +477,7 @@ export default function ChatDetail() {
             if (!isPremium) {
               Alert.alert('Premium Feature', 'Inviting others to your conversation is a premium feature.', [
                 { text: 'Cancel', style: 'cancel' },
-                { text: user ? 'Upgrade' : 'Sign Up', onPress: () => navigation.navigate(user ? 'Paywall' : 'SignUp' as never) }
+                { text: user ? 'Premium access' : 'Sign Up', onPress: () => navigation.navigate(user ? 'Paywall' : 'SignUp' as never) }
               ]);
               return;
             }
@@ -1069,7 +1069,7 @@ Keep each section concise but informative. This is for someone about to have a c
               if (!isPremium) {
                 Alert.alert('Premium Feature', 'Sharing your conversation is a premium feature.', [
                   { text: 'Cancel', style: 'cancel' },
-                  { text: user ? 'Upgrade' : 'Sign Up', onPress: () => navigation.navigate(user ? 'Paywall' : 'SignUp' as never) }
+                  { text: user ? 'Premium access' : 'Sign Up', onPress: () => navigation.navigate(user ? 'Paywall' : 'SignUp' as never) }
                 ]);
                 return;
               }
@@ -1086,7 +1086,7 @@ Keep each section concise but informative. This is for someone about to have a c
               if (!isPremium) {
                 Alert.alert('Premium Feature', 'Copying your conversation is a premium feature.', [
                   { text: 'Cancel', style: 'cancel' },
-                  { text: user ? 'Upgrade' : 'Sign Up', onPress: () => navigation.navigate(user ? 'Paywall' : 'SignUp' as never) }
+                  { text: user ? 'Premium access' : 'Sign Up', onPress: () => navigation.navigate(user ? 'Paywall' : 'SignUp' as never) }
                 ]);
                 return;
               }
@@ -1132,13 +1132,13 @@ Keep each section concise but informative. This is for someone about to have a c
                     
                     // Navigate to the saved chat (replacing this ephemeral one)
                     navigation.replace('ChatDetail', { chatId: newChat.id, character });
-                    Alert.alert('Saved!', 'Your conversation has been saved. Upgrade to Premium to access your saved conversations in My Walk anytime.');
+                    Alert.alert('Saved!', 'Your conversation has been saved. Sign in with a Premium account to access saved conversations in My Walk.');
                   } else {
                     // Regular toggle for existing chats
                     await chat.toggleFavorite(chatId, !isFav);
                     setIsFav(!isFav);
                     if (!isFav) {
-                      Alert.alert('Saved!', 'Your conversation has been saved. Upgrade to Premium to access your saved conversations in My Walk anytime.');
+                      Alert.alert('Saved!', 'Your conversation has been saved. Sign in with a Premium account to access saved conversations in My Walk.');
                     }
                   }
                 } catch (e) {

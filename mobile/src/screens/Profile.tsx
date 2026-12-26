@@ -65,7 +65,7 @@ export default function Profile() {
           
           {/* Premium Benefits */}
           <View style={{ backgroundColor: theme.colors.accent + '15', borderRadius: 12, padding: 16, marginBottom: 24, borderWidth: 1, borderColor: theme.colors.accent }}>
-            <Text style={{ fontSize: 16, fontWeight: '700', color: theme.colors.accent, marginBottom: 12 }}>👑 Premium ($5.99/mo)</Text>
+            <Text style={{ fontSize: 16, fontWeight: '700', color: theme.colors.accent, marginBottom: 12 }}>👑 Premium</Text>
             <View style={{ gap: 8 }}>
               <Text style={{ color: theme.colors.text, fontSize: 14 }}>✓ Everything in Free, plus:</Text>
               <Text style={{ color: theme.colors.text, fontSize: 14 }}>✓ Access saved conversations in My Walk</Text>
@@ -120,7 +120,7 @@ export default function Profile() {
         )}
         {!isIOSPremium && (
           <TouchableOpacity onPress={() => (navigation as any).navigate('Paywall')} style={{ backgroundColor: theme.colors.primary, padding: 14, borderRadius: 10, alignItems: 'center', marginBottom: 12 }}>
-            <Text style={{ fontWeight: '700', color: theme.colors.primaryText }}>Upgrade</Text>
+            <Text style={{ fontWeight: '700', color: theme.colors.primaryText }}>Premium access</Text>
           </TouchableOpacity>
         )}
         <TouchableOpacity 

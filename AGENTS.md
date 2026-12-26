@@ -54,7 +54,7 @@ Chat Completions go through `api/_utils/openai.mjs`:
 
 - Auth + RLS: Supabase. Client uses the anon key (`VITE_SUPABASE_*` / `EXPO_PUBLIC_SUPABASE_*`).
 - Premium: Stripe via `api/stripe.mjs` and Supabase Edge Functions under `supabase/functions/`.
-- Mobile paywall (`mobile/src/screens/Paywall.tsx`) calls `mobile/src/lib/iap.ts`. Native IAP is currently disabled (`IAP_DISABLED = true`) after `expo-in-app-purchases` was removed. The paywall does not open Stripe Checkout. Google Play requires Play Billing for in-app digital subscriptions; do not add a website/Stripe purchase link on Android without an explicit product decision.
+- Mobile `1.0.10` is consumption-only while `IAP_DISABLED` is true in `mobile/src/lib/iap.ts`. `Paywall.tsx` lists Premium features and lets users sign in or refresh account status. Do not show purchase buttons, prices, Restore Purchases, or any website/Stripe billing CTA in the store apps. Keep `iap.ts` product IDs `FTAIMONTHLY` / `FTAIYEARLY` for the later RevenueCat `1.0.11` work.
 - Server-only secrets: `OPENAI_API_KEY`, Stripe secret/webhook keys. Never put the OpenAI key in the web or Expo bundle.
 
 ## Mobile EAS Update, builds, and submit
