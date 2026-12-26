@@ -1,3 +1,5 @@
+import { capChatMessages, createChatCompletion } from '../_utils/openai.mjs';
+
 export default async function handler(req, res) {
   if (req.method !== 'POST') {
     if (req.method === 'GET' || req.method === 'HEAD') {
@@ -26,8 +28,10 @@ export default async function handler(req, res) {
       return res.status(500).json({ error: 'OpenAI API key not configured' });
     }
 
+    const inboundMessages = capChatMessages(messages, 24);
+
     // Check if messages already contain a system message (e.g., study/lesson context)
-    const hasStudyContext = messages.some(m => m.role === 'system');
+    const hasStudyContext = inboundMessages.some(m => m.role === 'system');
     
     // Build character system message
     let characterSystemContent = `You are ${characterName}, ${characterPersona}.
@@ -41,8 +45,8 @@ export default async function handler(req, res) {
     // The study context should take priority for guiding the conversation
     let completeMessages;
     if (hasStudyContext) {
-      const studySystemMsg = messages.find(m => m.role === 'system');
-      const otherMessages = messages.filter(m => m.role !== 'system');
+      const studySystemMsg = inboundMessages.find(m => m.role === 'system');
+      const otherMessages = inboundMessages.filter(m => m.role !== 'system');
       
       // Combine: character identity + study instructions (study instructions come last for priority)
       const combinedSystemContent = `${characterSystemContent}\n\n--- IMPORTANT INSTRUCTIONS FOR THIS SESSION ---\n\n${studySystemMsg.content}\n\nFollow the above instructions carefully. They define how you should conduct this specific conversation.`;
@@ -53,42 +57,23 @@ export default async function handler(req, res) {
       ];
     } else {
       const systemMessage = { role: 'system', content: characterSystemContent };
-      completeMessages = [systemMessage, ...messages];
+      completeMessages = [systemMessage, ...inboundMessages];
     }
 
-    async function callOpenAI(model) {
-      try {
-        const resp = await fetch('https://api.openai.com/v1/chat/completions', {
-          method: 'POST',
-          headers: {
-            Authorization: `Bearer ${process.env.OPENAI_API_KEY}`,
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({
-            model,
-            messages: completeMessages,
-            temperature: 0.7,
-            max_tokens: 4000,
-            top_p: 1,
-            frequency_penalty: 0.2,
-            presence_penalty: 0.6,
-          }),
-        });
-        if (!resp.ok) {
-          const txt = await resp.text();
-          throw new Error(`OpenAI ${resp.status}: ${txt.slice(0, 300)}`);
-        }
-        const data = await resp.json();
-        return (data && data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content) || null;
-      } catch (err) {
-        console.error('[OpenAI Proxy] fetch error:', err);
-        return null;
-      }
+    let generatedText;
+    try {
+      generatedText = await createChatCompletion({
+        messages: completeMessages,
+        temperature: 0.7,
+        max_tokens: 4000,
+        top_p: 1,
+        frequency_penalty: 0.2,
+        presence_penalty: 0.6,
+      });
+    } catch (err) {
+      console.error('[OpenAI Proxy] generation failed:', err);
+      return res.status(502).json({ error: 'Failed to generate response from OpenAI' });
     }
-
-    let generatedText = await callOpenAI('gpt-4o-mini');
-    if (!generatedText) generatedText = await callOpenAI('gpt-4o');
-    if (!generatedText) generatedText = await callOpenAI('gpt-4.1-mini');
 
     if (!generatedText) {
       return res.status(502).json({ error: 'Failed to generate response from OpenAI' });

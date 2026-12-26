@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useState, useCallback, useEffect, useRef } from 'react';
-import { generateCharacterResponse } from '../services/openai';
+import { generateCharacterResponse, isErrorLikeAssistantContent } from '../services/openai';
 import { useConversation } from './ConversationContext.jsx';
 import { useAuth } from './AuthContext';
 import { usePremium } from '../hooks/usePremium';
@@ -33,10 +33,17 @@ export const ChatProvider = ({ children }) => {
    * Optional system-level lesson context injected into every prompt
    * ------------------------------------------------------------------ */
   const [systemContext, setSystemContext] = useState(null);
+  const [failedSend, setFailedSend] = useState(null); // { type: 'message' | 'intro', content?: string }
   
   // Refs
   const messageIdCounter = useRef(1);
   const typingTimeoutRef = useRef(null);
+  const characterRef = useRef(null);
+  const messagesRef = useRef([]);
+  const systemContextRef = useRef(null);
+  const chatIdRef = useRef(null);
+  const introInFlightRef = useRef(false);
+  const sendInFlightRef = useRef(false);
   /* ------------------------------------------------------------------
    * Premium / subscription state
    * ------------------------------------------------------------------ */
@@ -113,13 +120,18 @@ export const ChatProvider = ({ children }) => {
 
   const { createConversation, addMessage } = conversationContext;
 
-  // Clear error after 5 seconds
+  useEffect(() => { characterRef.current = character; }, [character]);
+  useEffect(() => { messagesRef.current = messages; }, [messages]);
+  useEffect(() => { systemContextRef.current = systemContext; }, [systemContext]);
+  useEffect(() => { chatIdRef.current = chatId; }, [chatId]);
+
+  // Clear non-send errors after 5 seconds; keep retryable send failures visible
   useEffect(() => {
-    if (error) {
+    if (error && !failedSend) {
       const timer = setTimeout(() => setError(null), 5000);
       return () => clearTimeout(timer);
     }
-  }, [error]);
+  }, [error, failedSend]);
 
   /* ------------------------------------------------------------------
    * Local cache: persist messages for the current chatId
@@ -185,6 +197,9 @@ export const ChatProvider = ({ children }) => {
     setChatId(null);
     setIsChatSaved(false);
     setIsFavorite(false);
+    setFailedSend(null);
+    setError(null);
+    introInFlightRef.current = false;
     
     // Add greeting message - use custom greeting if provided, otherwise opening_line
     const greetingContent = options.customGreeting || (options.skipGreeting ? null : characterData?.opening_line);
@@ -203,35 +218,55 @@ export const ChatProvider = ({ children }) => {
   /**
    * Send a message and get a mock response
    */
+  const persistPairIfSaved = useCallback(async (userContent, assistantContent, characterId) => {
+    const savedId = chatIdRef.current;
+    if (!savedId || typeof addMessage !== 'function') return;
+    try {
+      if (userContent) {
+        await addMessage({
+          conversation_id: savedId,
+          role: 'user',
+          content: userContent,
+        });
+      }
+      await addMessage({
+        conversation_id: savedId,
+        role: 'assistant',
+        content: assistantContent,
+        metadata: characterId ? { speakerCharacterId: characterId } : undefined,
+      });
+    } catch (persistErr) {
+      console.warn('[ChatContext] Failed to persist messages:', persistErr);
+    }
+  }, [addMessage]);
+
   const sendMessage = useCallback(async (content) => {
-    if (!content || !character) return;
+    const characterNow = characterRef.current;
+    if (!content || !characterNow) return false;
+    if (sendInFlightRef.current) return false;
+
+    const systemNow = systemContextRef.current;
+    const historyNow = messagesRef.current || [];
 
     /* --------------------------------------------------------------
      *  Premium gating
      * ------------------------------------------------------------ */
-    // 1) Character access
-    // Allow chats launched from a Bible study/series context to bypass
-    // character premium gating. The study/series page already enforces
-    // access (free vs premium). Presence of systemContext indicates
-    // we're in such a guided context.
-    const isGuidedContext = !!systemContext;
+    const isGuidedContext = !!systemNow;
     if (
-      character &&
+      characterNow &&
       !isPremium &&
       !isGuidedContext &&
-      !isCharacterFree(character, tierSettings)
+      !isCharacterFree(characterNow, tierSettings)
     ) {
       setError('This is a premium character. Please upgrade to chat.');
-      return;
+      return false;
     }
 
-    // 2) Message limit for free users
-    const userMessageCount = messages.filter((m) => m.role === 'user').length;
+    const userMessageCount = historyNow.filter((m) => m.role === 'user').length;
     if (!isPremium && hasReachedMessageLimit(userMessageCount, tierSettings)) {
       setError(
         'You’ve reached the free conversation limit. Upgrade to a Premium account for unlimited conversations and all premium features.'
       );
-      // Proactively notify UI to show the Upgrade modal without relying on string matching
       try {
         const detail = {
           limitType: 'message',
@@ -244,10 +279,13 @@ export const ChatProvider = ({ children }) => {
       } catch (err) {
         console.warn('[ChatContext] Failed to dispatch upgrade:show', err);
       }
-      return;
+      return false;
     }
 
-    // 1. append user message
+    sendInFlightRef.current = true;
+    setFailedSend(null);
+    setError(null);
+
     const userMessage = {
       id: generateMessageId(),
       role: 'user',
@@ -256,7 +294,6 @@ export const ChatProvider = ({ children }) => {
     };
     setMessages(prev => [...prev, userMessage]);
 
-    // 2. placeholder assistant message
     const assistantId = generateMessageId();
     setMessages(prev => [...prev, {
       id: assistantId,
@@ -267,93 +304,118 @@ export const ChatProvider = ({ children }) => {
     setIsTyping(true);
 
     try {
-      // prepare message history for API (include newest user msg)
-      let apiMsgs = [...messages, userMessage].map(m => ({
-        role: m.role,
-        content: m.content,
-      }));
+      const recent = [...historyNow, userMessage]
+        .filter((m) => m.role !== 'system' && m.content)
+        .slice(-24)
+        .map(m => ({
+          role: m.role,
+          content: m.content,
+        }));
 
-      // Inject lesson/system context when available
-      if (systemContext && typeof systemContext === 'string' && systemContext.trim() !== '') {
-        console.log('[ChatContext] Injecting system context:', systemContext.substring(0, 200) + '...');
-        apiMsgs.unshift({ role: 'system', content: systemContext.trim() });
-      } else {
-        console.log('[ChatContext] No system context to inject');
+      let apiMsgs = recent;
+      if (systemNow && typeof systemNow === 'string' && systemNow.trim() !== '') {
+        apiMsgs = [{ role: 'system', content: systemNow.trim() }, ...recent];
       }
 
-      const persona = character.description ||
-        `a biblical figure known for ${character.scriptural_context || 'wisdom'}`;
+      const persona = characterNow.description ||
+        `a biblical figure known for ${characterNow.scriptural_context || 'wisdom'}`;
 
       const reply = await generateCharacterResponse(
-        character.name,
+        characterNow.name,
         persona,
         apiMsgs
       );
 
-      // update assistant content
+      if (!reply || isErrorLikeAssistantContent(reply)) {
+        throw new Error('Empty or invalid character response');
+      }
+
       setMessages(prev =>
         prev.map(m => m.id === assistantId ? { ...m, content: reply } : m)
       );
-      
-      // If chat is already saved, persist new messages to database
-      if (chatId && typeof addMessage === 'function') {
-        try {
-          // Persist user message
-          await addMessage({
-            conversation_id: chatId,
-            role: 'user',
-            content: userMessage.content,
-          });
-          // Persist assistant message
-          await addMessage({
-            conversation_id: chatId,
-            role: 'assistant',
-            content: reply,
-            metadata: { speakerCharacterId: character.id }
-          });
-          console.log('[ChatContext] Persisted new messages to saved chat:', chatId);
-        } catch (persistErr) {
-          console.warn('[ChatContext] Failed to persist messages:', persistErr);
-        }
-      }
+
+      await persistPairIfSaved(userMessage.content, reply, characterNow.id);
+      return true;
     } catch (err) {
       console.error('Error generating response:', err);
-      setError('Failed to generate response. Please try again.');
-      setMessages(prev =>
-        prev.map(m =>
-          m.id === assistantId
-            ? { ...m, content: 'I apologize, but I am unable to respond at this moment.' }
-            : m)
-      );
+      setError('Message failed to send. Tap to retry.');
+      setFailedSend({ type: 'message', content });
+      setMessages(prev => prev.filter(m => m.id !== assistantId));
+      return false;
     } finally {
       setIsTyping(false);
+      sendInFlightRef.current = false;
     }
+  }, [generateMessageId, isPremium, tierSettings, persistPairIfSaved]);
 
-    return userMessage;
-  // include messages to ensure latest history is sent
-  }, [character, messages, generateMessageId, isPremium, tierSettings, chatId, addMessage]);
+  const requestAssistantReply = useCallback(async (historyForApi) => {
+    const characterNow = characterRef.current;
+    if (!characterNow) throw new Error('No character selected');
+    const persona = characterNow.description ||
+      `a biblical figure known for ${characterNow.scriptural_context || 'wisdom'}`;
+    const reply = await generateCharacterResponse(characterNow.name, persona, historyForApi);
+    if (!reply || isErrorLikeAssistantContent(reply)) {
+      throw new Error('Empty or invalid character response');
+    }
+    return reply;
+  }, []);
 
   /**
-   * Retry the last message (regenerate response)
+   * Retry the last failed send or study intro without duplicating the user message.
    */
-  const retryLastMessage = useCallback(() => {
-    // Find the last user message
-    const lastUserMessageIndex = [...messages].reverse().findIndex(msg => msg.role === 'user');
-    
-    if (lastUserMessageIndex === -1) {
-      return;
+  const retryLastMessage = useCallback(async () => {
+    if (failedSend?.type === 'intro') {
+      return startBibleStudyIntroRef.current?.({ force: true });
     }
-    
-    // Get the actual index in the array (reverse the reverse index)
-    const userMessageIndex = messages.length - 1 - lastUserMessageIndex;
-    const userMessage = messages[userMessageIndex];
-    
-    // Remove all messages after the user message
-    setMessages(prev => prev.slice(0, userMessageIndex + 1));
-    
-    // Re-send the message
-    sendMessage(userMessage.content);
-  }, [messages, sendMessage]);
+
+    const historyNow = messagesRef.current || [];
+    const lastUserMessageIndex = [...historyNow].reverse().findIndex(msg => msg.role === 'user');
+    if (lastUserMessageIndex === -1) {
+      return false;
+    }
+
+    const userMessageIndex = historyNow.length - 1 - lastUserMessageIndex;
+    const userMessage = historyNow[userMessageIndex];
+    const trimmed = historyNow.slice(0, userMessageIndex + 1);
+    setMessages(trimmed);
+    messagesRef.current = trimmed;
+    setFailedSend(null);
+    setError(null);
+
+    const assistantId = generateMessageId();
+    setMessages(prev => [...prev, {
+      id: assistantId,
+      role: 'assistant',
+      content: '',
+      timestamp: new Date().toISOString(),
+    }]);
+    setIsTyping(true);
+    sendInFlightRef.current = true;
+
+    try {
+      const systemNow = systemContextRef.current;
+      const recent = trimmed
+        .filter((m) => m.role !== 'system' && m.content)
+        .slice(-24)
+        .map(m => ({ role: m.role, content: m.content }));
+      const apiMsgs = (systemNow && String(systemNow).trim())
+        ? [{ role: 'system', content: String(systemNow).trim() }, ...recent]
+        : recent;
+      const reply = await requestAssistantReply(apiMsgs);
+      setMessages(prev => prev.map(m => m.id === assistantId ? { ...m, content: reply } : m));
+      await persistPairIfSaved(userMessage.content, reply, characterRef.current?.id);
+      return true;
+    } catch (err) {
+      console.error('[ChatContext] Retry failed:', err);
+      setError('Message failed to send. Tap to retry.');
+      setFailedSend({ type: 'message', content: userMessage.content });
+      setMessages(prev => prev.filter(m => m.id !== assistantId));
+      return false;
+    } finally {
+      setIsTyping(false);
+      sendInFlightRef.current = false;
+    }
+  }, [failedSend, generateMessageId, persistPairIfSaved, requestAssistantReply]);
 
   /**
    * Programmatically append an assistant message
@@ -361,7 +423,7 @@ export const ChatProvider = ({ children }) => {
    */
   const postAssistantMessage = useCallback(
     (content) => {
-      if (!character || !content) return;
+      if (!characterRef.current || !content) return;
       const msg = {
         id: generateMessageId(),
         role: 'assistant',
@@ -370,8 +432,102 @@ export const ChatProvider = ({ children }) => {
       };
       setMessages((prev) => [...prev, msg]);
     },
-    [character, generateMessageId],
+    [generateMessageId],
   );
+
+  const startBibleStudyIntroRef = useRef(null);
+
+  const buildStudyFallbackGreeting = useCallback((characterNow, lessonHint) => {
+    const name = characterNow?.name || 'your guide';
+    const lesson = lessonHint ? ` for ${lessonHint}` : '';
+    return [
+      `Heavenly Father, we come before You as we begin this study${lesson}. Open our hearts to Your Word, give us wisdom, and draw us closer to You. In Jesus' name, amen.`,
+      '',
+      `Grace and peace to you. I'm ${name}, and I'm glad you're here. Let's begin this lesson together.`,
+    ].join('\n');
+  }, []);
+
+  /**
+   * Generate the Bible Study opening greeting + prayer.
+   * Safe to call repeatedly: skips when a real assistant message already exists.
+   */
+  const startBibleStudyIntro = useCallback(async (options = {}) => {
+    const characterNow = characterRef.current;
+    if (!characterNow) return false;
+    if (introInFlightRef.current || sendInFlightRef.current) return false;
+
+    const historyNow = messagesRef.current || [];
+    const hasRealAssistant = historyNow.some(
+      (m) => m.role === 'assistant' && m.content && !isErrorLikeAssistantContent(m.content) && !m.isFallbackIntro
+    );
+    if (hasRealAssistant && !options.force) return true;
+
+    introInFlightRef.current = true;
+    setIsTyping(true);
+    setError(null);
+
+    const systemNow = (options.systemContext || systemContextRef.current || '').trim();
+    const introPrompt = 'Please begin this Bible study session with a prayer and introduction.';
+    const apiMsgs = [];
+    if (systemNow) apiMsgs.push({ role: 'system', content: systemNow });
+    apiMsgs.push({ role: 'user', content: introPrompt });
+
+    try {
+      let reply = null;
+      let lastErr = null;
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        try {
+          reply = await requestAssistantReply(apiMsgs);
+          break;
+        } catch (err) {
+          lastErr = err;
+          await new Promise((r) => setTimeout(r, 700 * (attempt + 1)));
+        }
+      }
+
+      if (!reply) {
+        throw lastErr || new Error('Study intro failed');
+      }
+
+      const introMessage = {
+        id: generateMessageId(),
+        role: 'assistant',
+        content: reply,
+        timestamp: new Date().toISOString(),
+      };
+      setMessages((prev) => {
+        const withoutFallback = prev.filter((m) => !m.isFallbackIntro && !(m.role === 'assistant' && isErrorLikeAssistantContent(m.content)));
+        return [...withoutFallback, introMessage];
+      });
+      setFailedSend(null);
+      await persistPairIfSaved(null, reply, characterNow.id);
+      return true;
+    } catch (err) {
+      console.error('[ChatContext] Study intro failed:', err);
+      const fallback = buildStudyFallbackGreeting(characterNow);
+      setMessages((prev) => {
+        if (prev.some((m) => m.isFallbackIntro)) return prev;
+        return [...prev.filter((m) => !(m.role === 'assistant' && isErrorLikeAssistantContent(m.content))), {
+          id: generateMessageId(),
+          role: 'assistant',
+          content: fallback,
+          timestamp: new Date().toISOString(),
+          isFallbackIntro: true,
+        }];
+      });
+      setFailedSend({ type: 'intro' });
+      setError('The opening greeting could not be generated. Tap to retry.');
+      if (chatIdRef.current) {
+        await persistPairIfSaved(null, fallback, characterNow.id);
+      }
+      return false;
+    } finally {
+      setIsTyping(false);
+      introInFlightRef.current = false;
+    }
+  }, [buildStudyFallbackGreeting, generateMessageId, persistPairIfSaved, requestAssistantReply]);
+
+  startBibleStudyIntroRef.current = startBibleStudyIntro;
 
   /**
    * Reset the chat
@@ -383,6 +539,8 @@ export const ChatProvider = ({ children }) => {
     setIsChatSaved(false);
     setIsFavorite(false);
     setError(null);
+    setFailedSend(null);
+    introInFlightRef.current = false;
   }, []);
 
   /**
@@ -631,6 +789,7 @@ export const ChatProvider = ({ children }) => {
 
       // Clear residual error
       setError(null);
+      setFailedSend(null);
       console.log('[ChatContext] Hydration complete - chatId:', conversation.id, 'messages set:', normalisedMessages.length);
     } catch (err) {
       console.error('[ChatContext] Failed to hydrate from conversation:', err);
@@ -750,14 +909,17 @@ export const ChatProvider = ({ children }) => {
     isLoading,
     isTyping,
     error,
+    failedSend,
     chatId,
     isChatSaved,
     isFavorite,
+    systemContext,
     
     // Methods
     selectCharacter,
     sendMessage,
     retryLastMessage,
+    startBibleStudyIntro,
     resetChat,
     saveChat,
     saveChatTitle,
@@ -793,8 +955,11 @@ export const useChat = () => {
       isLoading: false,
       isTyping: false,
       error: null,
+      failedSend: null,
       chatId: null,
       isChatSaved: false,
+      systemContext: null,
+      startBibleStudyIntro: async () => false,
       
       sendMessage: () => {
         console.warn('[ChatContext] Cannot send message - no provider');
